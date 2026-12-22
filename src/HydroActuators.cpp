@@ -384,7 +384,7 @@ void HydroRelayPumpActuator::update()
 
     _flowRate.updateIfNeeded(true);
 
-    if (_pumpTimeStart) {
+    if (_enabled && _pumpTimeStart) {
         millis_t time = nzMillis();
         millis_t duration = time - _pumpTimeStart;
         if (duration >= HYDRO_ACT_PUMPCALC_UPDATEMS) {
@@ -414,6 +414,7 @@ void HydroRelayPumpActuator::handleActivation()
         if (_pumpTimeAccum < time) { handlePumpTime(time); }
         _pumpTimeAccum = 0;
         float duration = time - _pumpTimeStart;
+        _pumpTimeStart = 0;
         uint8_t addDecPlaces = getActuatorType() == Hydro_ActuatorType_PeristalticPump ? 2 : 1;
 
         getLogger()->logStatus(this, SFP(HStr_Log_MeasuredPumping));
