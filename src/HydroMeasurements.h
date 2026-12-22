@@ -105,7 +105,7 @@ struct HydroDoubleMeasurement : public HydroMeasurement {
 
     void saveToData(HydroMeasurementData *dataOut, uint8_t measurementRow = 0, unsigned int additionalDecPlaces = 0) const;
 
-    inline HydroSingleMeasurement getAsSingleMeasurement(uint8_t measurementRow) { return HydroSingleMeasurement(value[measurementRow], units[measurementRow], timestamp, frame); }
+    inline HydroSingleMeasurement getAsSingleMeasurement(uint8_t measurementRow) { return measurementRow < 2 ? HydroSingleMeasurement(value[measurementRow], units[measurementRow], timestamp, frame) : HydroSingleMeasurement(0.0f, Hydro_UnitsType_Undefined, 0, 0); }
 };
 
 // Triple Value Sensor Data Measurement
@@ -126,8 +126,8 @@ struct HydroTripleMeasurement : public HydroMeasurement {
 
     void saveToData(HydroMeasurementData *dataOut, uint8_t measurementRow = 0, unsigned int additionalDecPlaces = 0) const;
 
-    inline HydroSingleMeasurement getAsSingleMeasurement(uint8_t measurementRow) { return HydroSingleMeasurement(value[measurementRow], units[measurementRow], timestamp, frame); }
-    inline HydroDoubleMeasurement getAsDoubleMeasurement(uint8_t measurementRow1, uint8_t measurementRow2) { return HydroDoubleMeasurement(value[measurementRow1], units[measurementRow1], value[measurementRow2], units[measurementRow2], timestamp, frame); }
+    inline HydroSingleMeasurement getAsSingleMeasurement(uint8_t measurementRow) { return measurementRow < 3 ? HydroSingleMeasurement(value[measurementRow], units[measurementRow], timestamp, frame) : HydroSingleMeasurement(0.0f, Hydro_UnitsType_Undefined, 0, 0); }
+    inline HydroDoubleMeasurement getAsDoubleMeasurement(uint8_t measurementRow1, uint8_t measurementRow2) { return measurementRow1 < 3 && measurementRow2 < 3 ? HydroDoubleMeasurement(value[measurementRow1], units[measurementRow1], value[measurementRow2], units[measurementRow2], timestamp, frame) : HydroDoubleMeasurement(0.0f, Hydro_UnitsType_Undefined, 0.0f, Hydro_UnitsType_Undefined, 0, 0); }
 };
 
 

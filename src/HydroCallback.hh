@@ -46,41 +46,73 @@ public:
 // receive callbacks from their children means. Of course it's possible that these callbacks are made within the context of
 // an interrupt so the receipient will want to be fairly quick about how they process it.
 template <class ParameterType, int Slots = 8> class Signal {
-    Vector<Slot<ParameterType> *, Slots> _connections;
+    struct Connection {
+        Slot<ParameterType> *slot;                          // Connected callback slot (owned)
+        bool active;                                        // Connection active flag
+
+        Connection(Slot<ParameterType> *slotIn = nullptr)
+            : slot(slotIn), active(slotIn != nullptr)
+        { ; }
+    };
+
+    mutable Vector<Connection, Slots> _connections;         // Connected callback slots
+    mutable unsigned int _dispatchDepth;                    // Current nested signal dispatch count
+
+    void collect() const {
+        if (_dispatchDepth) { return; }
+        for (auto iter = _connections.begin(); iter != _connections.end();) {
+            if (!iter->active) {
+                delete iter->slot;
+                iter = _connections.erase(iter);
+            } else { ++iter; }
+        }
+    }
 
 public:
-    Signal() : _connections() { }
-
-    // Since the signal takes copies of all the input slots via clone() it needs to clean up after itself when being destroyed.
-    virtual ~Signal() {
-        for (auto iter = _connections.begin(); iter != _connections.end(); ++iter) {
-            if (*iter) { delete *iter; *iter = nullptr; }
+    Signal() : _connections(), _dispatchDepth(0) { }
+    Signal(const Signal &other) : Signal() {
+        for (const auto &connection : other._connections) {
+            if (connection.active) { attach(*connection.slot); }
         }
     }
-
-    // Adds slot to list of connections.
-    void attach(const Slot<ParameterType>& slot) {
-        // Connect it up and away we go
-        _connections.push_back(slot.clone());
-	}
-
-    // Removes slot from list of connections.
-    void detach(const Slot<ParameterType>& slot) {
-        for (auto iter = _connections.begin(); iter != _connections.end(); ) {
-            if (!(*iter) || slot.operator==(*iter)) {
-                if (*iter) { delete *iter; *iter = nullptr; }
-                iter = _connections.erase(iter);
-            } else {
-                ++iter;
+    Signal &operator=(const Signal &other) {
+        // Replacing an entire signal while it is delivering an event is not supported.
+        if (this != &other && !_dispatchDepth) {
+            for (auto &connection : _connections) { connection.active = false; }
+            collect();
+            for (const auto &connection : other._connections) {
+                if (connection.active) { attach(*connection.slot); }
             }
         }
+        return *this;
     }
 
-    // Visits each of its listeners and executes them via operator().
-    void fire(ParameterType param) const {
-        for (auto iter = _connections.begin(); iter != _connections.end(); ++iter) {
-            if (*iter) { (*(*iter))(param); }
+    virtual ~Signal() {
+        for (auto &connection : _connections) { delete connection.slot; }
+    }
+
+    void attach(const Slot<ParameterType>& slot) {
+        if (_connections.size() >= Slots) { return; }
+        auto copy = slot.clone();
+        if (copy) { _connections.push_back(Connection(copy)); }
+    }
+
+    void detach(const Slot<ParameterType>& slot) {
+        for (auto &connection : _connections) {
+            if (connection.active && slot.operator==(connection.slot)) { connection.active = false; }
         }
+        collect();
+    }
+
+    // Keep the current slot alive until it returns. New connections begin with the next dispatch.
+    void fire(ParameterType param) const {
+        ++_dispatchDepth;
+        const auto count = _connections.size();
+        for (decltype(_connections.size()) i = 0; i < count; ++i) {
+            if (_connections[i].active) { (*_connections[i].slot)(param); }
+        }
+        --_dispatchDepth;
+        collect();
     }
 };
 

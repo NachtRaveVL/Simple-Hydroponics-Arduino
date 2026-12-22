@@ -35,6 +35,14 @@ HydroActivationHandle &HydroActivationHandle::operator=(SharedPtr<HydroActuator>
     return *this;
 }
 
+HydroActivationHandle &HydroActivationHandle::operator=(const HydroActivation &activationIn)
+{
+    if (isActive()) { elapseTo(); }
+    activation = activationIn;
+    if (actuator) { actuator->setNeedsUpdate(); }
+    return *this;
+}
+
 void HydroActivationHandle::unset()
 {
     if (isActive()) { elapseTo(); }

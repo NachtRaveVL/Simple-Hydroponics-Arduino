@@ -439,20 +439,25 @@ void HydroRelayPumpActuator::handleActivation()
 
 bool HydroRelayPumpActuator::canPump(float volume, Hydro_UnitsType volumeUnits)
 {
+    if (!isfinite(volume) || volume < 0.0f) { return false; }
     if (getSourceReservoir() && _contFlowRate.value > FLT_EPSILON) {
         auto waterVolume = getSourceReservoir()->getWaterVolumeSensorAttachment().getMeasurement().asUnits(getVolumeUnits());
         volumeUnits = definedUnitsElse(volumeUnits, getVolumeUnits());
-        if (!convertUnits(&volume, &volumeUnits, getVolumeUnits())) { return false; }
-        return volume <= waterVolume.value + FLT_EPSILON;
+        if (volumeUnits != getVolumeUnits() && !convertUnits(&volume, &volumeUnits, getVolumeUnits())) { return false; }
+        return waterVolume.isSet() && waterVolume.units == getVolumeUnits() && volume <= waterVolume.value + FLT_EPSILON;
     }
     return false;
 }
 
 HydroActivationHandle HydroRelayPumpActuator::pump(float volume, Hydro_UnitsType volumeUnits)
 {
+    if (!isfinite(volume) || volume < 0.0f || isFPEqual(volume, 0.0f)) { return HydroActivationHandle(); }
     if (getSourceReservoir() && _contFlowRate.value > FLT_EPSILON) {
-        convertUnits(&volume, &volumeUnits, getVolumeUnits());
-        return pump((millis_t)((volume / _contFlowRate.value) * secondsToMillis(SECS_PER_MIN)));
+        volumeUnits = definedUnitsElse(volumeUnits, getVolumeUnits());
+        if (volumeUnits != getVolumeUnits() && !convertUnits(&volume, &volumeUnits, getVolumeUnits())) { return HydroActivationHandle(); }
+        const double duration = (double)volume / _contFlowRate.value * secondsToMillis(SECS_PER_MIN);
+        if (!isfinite(duration) || duration < 1.0 || duration >= (double)((millis_t)-1)) { return HydroActivationHandle(); }
+        return pump((millis_t)duration);
     }
     return HydroActivationHandle();
 }
@@ -632,6 +637,7 @@ void HydroVariableActuator::_enableActuator(float intensity)
 {
     bool wasEnabled = _enabled;
     intensity = constrain(intensity, 0.0f, 1.0f);
+    if (isFPEqual(intensity, 0.0f)) { _disableActuator(); return; }
 
     if (_outputPin.isValid()) {
         _enabled = true;

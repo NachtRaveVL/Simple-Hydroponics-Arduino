@@ -62,7 +62,9 @@ SharedPtr<HydroObjInterface> HydroDLinkObject::resolveObject()
 {
     if (_obj || !isSet()) { return _obj; }
     if (Hydruino::_activeInstance) {
-        _obj = static_pointer_cast<HydroObjInterface>(Hydruino::_activeInstance->_objects[_key]);
+        auto &objects = Hydruino::_activeInstance->_objects;
+        auto found = objects.find(_key);
+        if (found != objects.end()) { _obj = static_pointer_cast<HydroObjInterface>(found->second); }
     }
     if (_obj && _keyStr) {
         free((void *)_keyStr); _keyStr = nullptr;
@@ -224,28 +226,35 @@ void HydroActuatorAttachment::setUpdateSlot(const Slot<HydroActuatorAttachment *
 
 void HydroActuatorAttachment::applySetup()
 {
-    if (_actSetup.isValid()) {
-        if (!isFPEqual(_rateMultiplier, 1.0f)) {
-            _actHandle.activation.direction = _actSetup.direction;
-            _actHandle.activation.flags = _actSetup.flags;
-
-            if (resolve() && get()->isAnyBinaryClass()) { // Duration based change for rate multiplier
-                _actHandle.activation.intensity = _actSetup.intensity;
-                if (!_actHandle.isUntimed()) {
-                    _actHandle.activation.duration = _actSetup.duration * _rateMultiplier;
-                } else { // cannot directly use rate multiplier
-                    _actHandle.activation.duration = _actSetup.duration;
-                }
-            } else { // Intensity based change for rate multiplier
-                _actHandle.activation.intensity = _actSetup.intensity * _rateMultiplier;
-                _actHandle.activation.duration = _actSetup.duration;
+    if (!_actSetup.isValid()) { return; }
+    auto activation = _actSetup;
+    if (isFPEqual(_rateMultiplier, 0.0f)) {
+        activation.duration = 0;
+        activation.intensity = 0.0f;
+    } else if (!isFPEqual(_rateMultiplier, 1.0f)) {
+        if (resolve() && get()->isAnyBinaryClass()) {
+            if (!_actSetup.isUntimed()) {
+                const double scaled = (double)_actSetup.duration * _rateMultiplier;
+                const millis_t maxFinite = (millis_t)-2;
+                activation.duration = scaled >= (double)maxFinite ? maxFinite : (millis_t)scaled;
             }
         } else {
-            _actHandle.activation = _actSetup;
+            activation.intensity = constrain(_actSetup.intensity * _rateMultiplier, 0.0f, 1.0f);
         }
-
-        if (isActivated() && resolve()) { get()->setNeedsUpdate(); }
     }
+    _actHandle = activation;
+}
+
+void HydroActuatorAttachment::attachObject()
+{
+    HydroSignalAttachment<HydroActuator *, HYDRO_ACTUATOR_SIGNAL_SLOTS>::attachObject();
+    applySetup();
+}
+
+void HydroActuatorAttachment::detachObject()
+{
+    _actHandle.unset();
+    HydroSignalAttachment<HydroActuator *, HYDRO_ACTUATOR_SIGNAL_SLOTS>::detachObject();
 }
 
 
@@ -257,11 +266,38 @@ HydroSensorAttachment::HydroSensorAttachment(HydroObjInterface *parent, uint8_t 
 }
 
 HydroSensorAttachment::HydroSensorAttachment(const HydroSensorAttachment &attachment)
-    : HydroSignalAttachment<const HydroMeasurement *, HYDRO_SENSOR_SIGNAL_SLOTS>(attachment),
-      _measurement(attachment._measurement), _measurementRow(attachment._measurementRow),
-      _convertParam(attachment._convertParam), _needsMeasurement(attachment._needsMeasurement)
+    : HydroSensorAttachment(attachment._parent, attachment._measurementRow)
 {
-    setHandleSlot(*attachment._handleSlot);
+    _measurement = attachment._measurement;
+    _convertParam = attachment._convertParam;
+    _needsMeasurement = attachment._needsMeasurement;
+    MethodSlot<HydroSensorAttachment, const HydroMeasurement *> originalDefault(
+        const_cast<HydroSensorAttachment *>(&attachment), &HydroSensorAttachment::handleMeasurement);
+    if (attachment._handleSlot && !originalDefault.operator==(attachment._handleSlot)) {
+        setHandleSlot(*attachment._handleSlot);
+    }
+    initObject(attachment._obj);
+}
+
+HydroSensorAttachment &HydroSensorAttachment::operator=(const HydroSensorAttachment &attachment)
+{
+    if (this != &attachment) {
+        setObject(static_cast<const HydroObjInterface *>(nullptr));
+        setParent(attachment._parent);
+        _measurement = attachment._measurement;
+        _measurementRow = attachment._measurementRow;
+        _convertParam = attachment._convertParam;
+        _needsMeasurement = attachment._needsMeasurement;
+        MethodSlot<HydroSensorAttachment, const HydroMeasurement *> originalDefault(
+            const_cast<HydroSensorAttachment *>(&attachment), &HydroSensorAttachment::handleMeasurement);
+        if (attachment._handleSlot && !originalDefault.operator==(attachment._handleSlot)) {
+            setHandleSlot(*attachment._handleSlot);
+        } else {
+            setHandleMethod(&HydroSensorAttachment::handleMeasurement, this);
+        }
+        initObject(attachment._obj);
+    }
+    return *this;
 }
 
 HydroSensorAttachment::~HydroSensorAttachment()
@@ -324,7 +360,8 @@ void HydroSensorAttachment::setMeasurementUnits(Hydro_UnitsType units, float con
 void HydroSensorAttachment::handleMeasurement(const HydroMeasurement *measurement)
 {
     if (measurement && measurement->frame) {
-        setMeasurement(getAsSingleMeasurement(measurement, _measurementRow));
+        auto sample = getAsSingleMeasurement(measurement, _measurementRow);
+        if (sample.isSet()) { setMeasurement(sample); }
     }
 }
 

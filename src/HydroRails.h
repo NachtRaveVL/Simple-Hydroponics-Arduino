@@ -78,7 +78,7 @@ public:
 
     virtual void setPowerUnits(Hydro_UnitsType powerUnits) override;
 
-    inline int getActiveCount() { return _activeCount; }
+    int getActiveCount();
 
 protected:
     int _activeCount;                                       // Current active count
@@ -127,6 +127,7 @@ protected:
     void handleActivation(HydroActuator *actuator);
     friend class HydroRail;
 
+    float getCurrentPowerUsage(bool poll);
     void handlePower(const HydroMeasurement *measurement);
 };
 

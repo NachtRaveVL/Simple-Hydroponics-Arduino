@@ -58,8 +58,12 @@ struct HydroActivationHandle {
     HydroActivationHandle(const HydroActivationHandle &handle);
     ~HydroActivationHandle();
     HydroActivationHandle &operator=(SharedPtr<HydroActuator> actuator);
-    inline HydroActivationHandle &operator=(const HydroActivation &activationIn) { activation = activationIn; return *this; }
-    inline HydroActivationHandle &operator=(const HydroActivationHandle &handle) { activation = handle.activation; return operator=(handle.actuator); }
+    HydroActivationHandle &operator=(const HydroActivation &activationIn);
+    inline HydroActivationHandle &operator=(const HydroActivationHandle &handle) {
+        if (this == &handle) { return *this; }
+        if (actuator == handle.actuator) { return operator=(handle.activation); }
+        unset(); activation = handle.activation; return operator=(handle.actuator);
+    }
 
     // Disconnects activation from an actuator (removes handle reference from actuator)
     void unset();

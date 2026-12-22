@@ -29,7 +29,7 @@ HydroMeasurement *newMeasurementObjectFromSubData(const HydroMeasurementData *da
 
 float getMeasurementValue(const HydroMeasurement *measurement, uint8_t measurementRow, float binScale)
 {
-    if (measurement) {
+    if (measurement && measurementRow < getMeasurementRowCount(measurement)) {
         switch (measurement->type) {
             case HydroMeasurement::Binary:
                 return ((HydroBinaryMeasurement *)measurement)->state ? binScale : 0.0f;
@@ -47,7 +47,7 @@ float getMeasurementValue(const HydroMeasurement *measurement, uint8_t measureme
 
 Hydro_UnitsType getMeasurementUnits(const HydroMeasurement *measurement, uint8_t measurementRow, Hydro_UnitsType binUnits)
 {
-    if (measurement) {
+    if (measurement && measurementRow < getMeasurementRowCount(measurement)) {
         switch (measurement->type) {
             case HydroMeasurement::Binary:
                 return binUnits;
@@ -65,12 +65,19 @@ Hydro_UnitsType getMeasurementUnits(const HydroMeasurement *measurement, uint8_t
 
 uint8_t getMeasurementRowCount(const HydroMeasurement *measurement)
 {
-    return measurement ? max(1, (int)(measurement->type)) : 0;
+    if (!measurement) { return 0; }
+    switch (measurement->type) {
+        case HydroMeasurement::Binary:
+        case HydroMeasurement::Single: return 1;
+        case HydroMeasurement::Double: return 2;
+        case HydroMeasurement::Triple: return 3;
+        default: return 0;
+    }
 }
 
 HydroSingleMeasurement getAsSingleMeasurement(const HydroMeasurement *measurement, uint8_t measurementRow, float binScale, Hydro_UnitsType binUnits)
 {
-    if (measurement) {
+    if (measurement && measurementRow < getMeasurementRowCount(measurement)) {
         switch (measurement->type) {
             case HydroMeasurement::Binary:
                 return ((HydroBinaryMeasurement *)measurement)->getAsSingleMeasurement(binScale, binUnits);

@@ -98,6 +98,15 @@ static void testPumpLifecycle()
     pump->setEnableMode(Hydro_EnableMode_Lowest);
     source->getWaterVolumeSensorAttachment().setMeasurement(50.0f, Hydro_UnitsType_LiqVolume_Liters);
     destination->getWaterVolumeSensorAttachment().setMeasurement(10.0f, Hydro_UnitsType_LiqVolume_Liters);
+    assert(pump->canPump(2.0f, Hydro_UnitsType_LiqVolume_Liters));
+    assert(!source->isEmpty() && !source->isFilled());
+    auto planned = pump->pump(2.0f, Hydro_UnitsType_LiqVolume_Liters);
+    assert(planned.getTimeLeft() == 2000);
+    planned.unset();
+    // A residual below the library's equality tolerance is a zero-dose request.
+    auto noDose = pump->pump(FLT_EPSILON * 0.5f, Hydro_UnitsType_LiqVolume_Liters);
+    pump->update();
+    assert(!noDose.isValid() && !pump->isEnabled());
     auto checkVolume = [&](float transferred) {
         float src = source->getWaterVolumeSensorAttachment().getMeasurementValue();
         float dst = destination->getWaterVolumeSensorAttachment().getMeasurementValue();
@@ -182,8 +191,99 @@ static void testMeasurementTimeout()
     hostUseRealMillis();
 }
 
+// Normal runtime regression: a running load must retain its rail allocation.
+static void testRailSchedulingAndRates()
+{
+    hostSetMillis(500);
+    Hydruino controller;
+    controller.init();
+    auto a = controller.addGrowLightsRelay(5);
+    auto b = controller.addGrowLightsRelay(6);
+    auto simple = controller.addSimplePowerRail(Hydro_RailType_DC12V, 1);
+    auto regulated = controller.addRegulatedPowerRail(Hydro_RailType_DC12V, 100.0f);
+    assert(a && b && simple && regulated);
+    a->setParentRail(simple);
+    b->setParentRail(simple);
+    a->setEnableMode(Hydro_EnableMode_InOrder);
+    b->setEnableMode(Hydro_EnableMode_InOrder);
+    auto first = a->HydroActuator::enableActuator(Hydro_DirectionMode_Forward, 1.0f, 100);
+    auto second = b->HydroActuator::enableActuator(Hydro_DirectionMode_Forward, 1.0f, 100);
+    for (int i = 0; i < 5; ++i) {
+        a->update(); b->update();
+        assert(a->isEnabled() && !b->isEnabled() && simple->getActiveCount() == 1);
+        hostAdvanceMillis(20);
+    }
+    a->update(); b->update();
+    assert(!a->isEnabled() && b->isEnabled() && simple->getActiveCount() == 1);
+    second.unset(); b->update();
+    assert(simple->getActiveCount() == 0);
+
+    a->setContinuousPowerUsage(HydroSingleMeasurement(60.0f, Hydro_UnitsType_Power_Wattage));
+    b->setContinuousPowerUsage(HydroSingleMeasurement(60.0f, Hydro_UnitsType_Power_Wattage));
+    regulated->setPowerUnits(Hydro_UnitsType_Power_Wattage);
+    a->setParentRail(regulated);
+    b->setParentRail(regulated);
+    first = a->HydroActuator::enableActuator(Hydro_DirectionMode_Forward, 1.0f, 100);
+    second = b->HydroActuator::enableActuator(Hydro_DirectionMode_Forward, 1.0f, 100);
+    for (int i = 0; i < 5; ++i) {
+        a->update(); b->update();
+        assert(a->isEnabled() && !b->isEnabled());
+        assert(regulated->getCapacity() > 0.5f && regulated->getCapacity() < 1.0f);
+        hostAdvanceMillis(20);
+    }
+    a->update(); b->update();
+    assert(!a->isEnabled() && b->isEnabled());
+    second.unset(); b->update();
+
+    HydroActuatorAttachment attachment(nullptr);
+    attachment.setObject(a);
+    attachment.setRateMultiplier(0.5f);
+    attachment.setupActivation(Hydro_DirectionMode_Forward, 1.0f, (millis_t)-1);
+    assert(attachment.getTimeLeft() == (millis_t)-1);
+    attachment.setupActivation(Hydro_DirectionMode_Forward, 1.0f, 100);
+    assert(attachment.getTimeLeft() == 50);
+    attachment.enableActivation();
+    a->update();
+    assert(a->isEnabled());
+    hostAdvanceMillis(50);
+    a->update();
+    assert(!a->isEnabled());
+
+    attachment.setupActivation(Hydro_DirectionMode_Forward, 1.0f, (millis_t)-1);
+    attachment.enableActivation(); a->update();
+    assert(a->isEnabled());
+    attachment.setObject(b);
+    a->update();
+    assert(!a->isEnabled());
+    attachment.enableActivation(); b->update();
+    assert(b->isEnabled());
+    // A negligible residual from rate calculations is effectively zero,
+    // including for an unlimited binary activation.
+    attachment.setRateMultiplier(FLT_EPSILON * 0.5f);
+    b->update();
+    assert(!b->isEnabled() && attachment.getTimeLeft() == 0);
+    attachment.setRateMultiplier(0.5f);
+    attachment.enableActivation(); b->update();
+    assert(b->isEnabled());
+    attachment.setRateMultiplier(0.0f);
+    b->update();
+    assert(!b->isEnabled());
+
+    auto running = a->HydroActuator::enableActuator(Hydro_DirectionMode_Forward, 1.0f, (millis_t)-1);
+    a->update();
+    assert(a->isEnabled());
+    running = HydroActivation(Hydro_DirectionMode_Stop, 0.0f, 50, Hydro_ActivationFlags_None);
+    a->update();
+    assert(!a->isEnabled());
+    hostAdvanceMillis(50); a->update();
+    assert(running.isDone());
+
+    hostUseRealMillis();
+}
+
 int main()
 {
+    testRailSchedulingAndRates();
     testActivationAccounting();
     testPumpLifecycle();
     testMeasurementTimeout();

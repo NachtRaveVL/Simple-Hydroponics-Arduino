@@ -102,10 +102,11 @@ protected:
     Hydro_EnableMode _enableMode;                           // Handle activation mode
     Vector<HydroActivationHandle *> _handles;               // Activation handles array
     HydroSingleMeasurement _contPowerUsage;                 // Continuous power draw
+    // Keep the activation signal alive while parent attachments detach.
+    Signal<HydroActuator *, HYDRO_ACTUATOR_SIGNAL_SLOTS> _activateSignal; // Activation update signal
     HydroAttachment _parentRail;                            // Parent power rail attachment
     HydroAttachment _parentReservoir;                       // Parent reservoir attachment
     const HydroCalibrationData *_calibrationData;           // Calibration data
-    Signal<HydroActuator *, HYDRO_ACTUATOR_SIGNAL_SLOTS> _activateSignal; // Activation update signal
 
     virtual HydroData *allocateData() const override;
     virtual void saveToData(HydroData *dataOut) override;

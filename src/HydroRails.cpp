@@ -55,8 +55,9 @@ void HydroRail::update()
 
 bool HydroRail::addLinkage(HydroObject *object)
 {
+    const bool alreadyLinked = hasLinkage(object);
     if (HydroObject::addLinkage(object)) {
-        if (object->isActuatorType()) {
+        if (!alreadyLinked && object->isActuatorType()) {
             HYDRO_HARD_ASSERT(isSimpleClass() || isRegulatedClass(), HStr_Err_OperationFailure);
             if (isSimpleClass()) {
                 auto methodSlot = MethodSlot<HydroSimpleRail, HydroActuator *>((HydroSimpleRail *)this, &HydroSimpleRail::handleActivation);
@@ -74,7 +75,7 @@ bool HydroRail::addLinkage(HydroObject *object)
 bool HydroRail::removeLinkage(HydroObject *object)
 {
     if (HydroObject::removeLinkage(object)) {
-        if (((HydroObject *)object)->isActuatorType()) {
+        if (!hasLinkage(object) && object->isActuatorType()) {
             HYDRO_HARD_ASSERT(isSimpleClass() || isRegulatedClass(), HStr_Err_OperationFailure);
             if (isSimpleClass()) {
                 auto methodSlot = MethodSlot<HydroSimpleRail, HydroActuator *>((HydroSimpleRail *)this, &HydroSimpleRail::handleActivation);
@@ -136,14 +137,27 @@ HydroSimpleRail::HydroSimpleRail(const HydroSimpleRailData *dataIn)
 
 bool HydroSimpleRail::canActivate(HydroActuator *actuator)
 {
-    (void)actuator;
-    return _activeCount < _maxActiveAtOnce;
+    const int count = getActiveCount();
+    if (_maxActiveAtOnce <= 0) { return false; }
+    return actuator && actuator->isEnabled() && hasLinkage(actuator)
+        ? count <= _maxActiveAtOnce : count < _maxActiveAtOnce;
 }
 
 float HydroSimpleRail::getCapacity(bool poll)
 {
     (void)poll;
-    return _activeCount / (float)_maxActiveAtOnce;
+    return _maxActiveAtOnce > 0 ? getActiveCount() / (float)_maxActiveAtOnce : 1.0f;
+}
+
+int HydroSimpleRail::getActiveCount()
+{
+    int count = 0;
+    auto links = getLinkages();
+    for (int i = 0; links.second && i < links.first && links.second[i].first; ++i) {
+        auto object = links.second[i].first;
+        if (object->isActuatorType() && static_cast<HydroActuator *>(object)->isEnabled()) { ++count; }
+    }
+    return count;
 }
 
 void HydroSimpleRail::setPowerUnits(Hydro_UnitsType powerUnits)
@@ -162,13 +176,9 @@ void HydroSimpleRail::saveToData(HydroData *dataOut)
 
 void HydroSimpleRail::handleActivation(HydroActuator *actuator)
 {
-    bool activeCountBefore = _activeCount;
-
-    if (actuator->isEnabled()) {
-        _activeCount++;
-    } else {
-        _activeCount--;
-    }
+    (void)actuator;
+    const int activeCountBefore = _activeCount;
+    _activeCount = getActiveCount();
 
     if (_activeCount < activeCountBefore) {
         #ifdef HYDRO_USE_MULTITASKING
@@ -220,15 +230,35 @@ SharedPtr<HydroObjInterface> HydroRegulatedRail::getSharedPtrFor(const HydroObjI
 
 bool HydroRegulatedRail::canActivate(HydroActuator *actuator)
 {
-    if (_limitTrigger.isTriggered()) { return false; }
-    HydroSingleMeasurement powerReq = actuator->getContinuousPowerUsage().asUnits(getPowerUnits(), getRailVoltage());
-    return _powerUsage.getMeasurementValue(true) + powerReq.value < (HYDRO_RAILS_FRACTION_SATURATED * _maxPower) - FLT_EPSILON;
+    if (!actuator || _limitTrigger.isTriggered() || (!isfinite(_maxPower) || _maxPower < 0.0f || isFPEqual(_maxPower, 0.0f))) { return false; }
+    float power = getCurrentPowerUsage(true);
+    if (!(actuator->isEnabled() && hasLinkage(actuator))) {
+        power += actuator->getContinuousPowerUsage().asUnits(getPowerUnits(), getRailVoltage()).value;
+    }
+    return power < (HYDRO_RAILS_FRACTION_SATURATED * _maxPower) - FLT_EPSILON;
 }
 
 float HydroRegulatedRail::getCapacity(bool poll)
 {
-    if (_limitTrigger.isTriggered(poll)) { return 1.0f; }
-    return _powerUsage.getMeasurementValue(poll) / (HYDRO_RAILS_FRACTION_SATURATED * _maxPower);
+    if (_limitTrigger.isTriggered(poll) || (!isfinite(_maxPower) || _maxPower < 0.0f || isFPEqual(_maxPower, 0.0f))) { return 1.0f; }
+    return getCurrentPowerUsage(poll) / (HYDRO_RAILS_FRACTION_SATURATED * _maxPower);
+}
+
+float HydroRegulatedRail::getCurrentPowerUsage(bool poll)
+{
+    if (_powerUsage.isSet()) { return _powerUsage.getMeasurementValue(poll); }
+    float power = 0.0f;
+    auto links = getLinkages();
+    for (int i = 0; links.second && i < links.first && links.second[i].first; ++i) {
+        auto object = links.second[i].first;
+        if (object->isActuatorType()) {
+            auto actuator = static_cast<HydroActuator *>(object);
+            if (actuator->isEnabled()) {
+                power += actuator->getContinuousPowerUsage().asUnits(getPowerUnits(), getRailVoltage()).value;
+            }
+        }
+    }
+    return power;
 }
 
 void HydroRegulatedRail::setPowerUnits(Hydro_UnitsType powerUnits)
@@ -266,17 +296,11 @@ void HydroRegulatedRail::saveToData(HydroData *dataOut)
 
 void HydroRegulatedRail::handleActivation(HydroActuator *actuator)
 {
-    if (!getPowerUsageSensor(true) && actuator) {
-        auto powerReq = actuator->getContinuousPowerUsage().asUnits(getPowerUnits(), getRailVoltage());
-        auto powerUsage = getPowerUsageSensorAttachment().getMeasurement(true);
-        bool enabled = actuator->isEnabled();
-
-        if (enabled) {
-            powerUsage.value += powerReq.value;
-        } else {
-            powerUsage.value -= powerReq.value;
-        }
-
+    if (!_powerUsage.isSet() && actuator) {
+        const bool enabled = actuator->isEnabled();
+        auto powerUsage = getPowerUsageSensorAttachment().getMeasurement();
+        powerUsage.value = getCurrentPowerUsage(false);
+        powerUsage.units = getPowerUnits();
         getPowerUsageSensorAttachment().setMeasurement(powerUsage);
 
         if (!enabled) {

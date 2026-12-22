@@ -18,6 +18,7 @@ class HydroBalancerAttachment;
 #include "HydroObject.h"
 #include "HydroMeasurements.h"
 #include "HydroActivation.h"
+#include <math.h>
 
 // Delay/Dynamic Loaded/Linked Object Reference
 // Simple class for delay loading objects that get references to others during object
@@ -174,13 +175,18 @@ public:
     HydroActuatorAttachment(const HydroActuatorAttachment &attachment);
     HydroActuatorAttachment &operator=(const HydroActuatorAttachment &attachment);
     virtual ~HydroActuatorAttachment();
+    virtual void attachObject() override;
+    virtual void detachObject() override;
 
     // Updates with actuator activation handle. Does not call actuator's update() (handled by system).
     virtual void updateIfNeeded(bool poll = false) override;
 
     // A rate multiplier is used to adjust either the intensity or duration of activations,
     // which depends on whenever they operate in binary mode (on/off) or variably (ranged).
-    inline void setRateMultiplier(float rateMultiplier) { if (!isFPEqual(_rateMultiplier, rateMultiplier)) { _rateMultiplier = rateMultiplier; applySetup(); } }
+    inline void setRateMultiplier(float rateMultiplier) {
+        if (!isfinite(rateMultiplier) || rateMultiplier < 0.0f || isFPEqual(rateMultiplier, 0.0f)) { rateMultiplier = 0.0f; }
+        if (!isFPEqual(_rateMultiplier, rateMultiplier)) { _rateMultiplier = rateMultiplier; applySetup(); }
+    }
     inline float getRateMultiplier() const { return _rateMultiplier; }
 
     // Activations are set up first by calling one of these methods. This configures the
@@ -263,6 +269,7 @@ class HydroSensorAttachment : public HydroSignalAttachment<const HydroMeasuremen
 public:
     HydroSensorAttachment(HydroObjInterface *parent = nullptr, uint8_t measurementRow = 0);
     HydroSensorAttachment(const HydroSensorAttachment &attachment);
+    HydroSensorAttachment &operator=(const HydroSensorAttachment &attachment);
     virtual ~HydroSensorAttachment();
 
     virtual void attachObject() override;
