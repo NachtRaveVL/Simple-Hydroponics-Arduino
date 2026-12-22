@@ -2,8 +2,56 @@
 #include <cassert>
 #include <iostream>
 
+
+static int callbackValue = 0;
+static void callbackFunction(int value) { callbackValue = value; }
+
+static void testSlotComparison()
+{
+    struct First {
+        int value = 0;
+        void receive(int input) { value += input; }
+        void other(int input) { value -= input; }
+        void update(HydroActuatorAttachment *) { ++value; }
+    } first, otherFirst;
+    struct Second {
+        int value = 0;
+        void receive(int input) { value += input; }
+        void update(HydroActuatorAttachment *) { ++value; }
+    } second;
+    MethodSlot<First, int> a(&first, &First::receive), same(&first, &First::receive);
+    MethodSlot<First, int> differentObject(&otherFirst, &First::receive), differentMethod(&first, &First::other);
+    MethodSlot<Second, int> b(&second, &Second::receive);
+    FunctionSlot<int> fn(&callbackFunction);
+    assert(a == &same && !(a == &differentObject) && !(a == &differentMethod));
+    assert(!(a == &b) && !(b == &a) && !(a == &fn) && !(fn == &a) && !(a == nullptr));
+    auto clone = a.clone();
+    assert(a == clone);
+    delete clone;
+    Signal<int> signal;
+    signal.attach(a);
+    signal.attach(b);
+    signal.attach(fn);
+    signal.detach(b);
+    signal.fire(3);
+    assert(first.value == 3 && second.value == 0 && callbackValue == 3);
+    signal.detach(same);
+    signal.fire(4);
+    assert(first.value == 3 && callbackValue == 4);
+    signal.detach(fn);
+    signal.fire(5);
+    assert(callbackValue == 4);
+    HydroActuatorAttachment attachment;
+    attachment.setUpdateMethod(&First::update, &first);
+    (*attachment.getUpdateSlot())(&attachment);
+    attachment.setUpdateMethod(&Second::update, &second);
+    (*attachment.getUpdateSlot())(&attachment);
+    assert(first.value == 4 && second.value == 1);
+}
+
 int main()
 {
+    testSlotComparison();
     Hydruino controller;
     controller.init();
 

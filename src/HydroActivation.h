@@ -73,6 +73,8 @@ struct HydroActivationHandle {
     inline bool isDone() const { return activation.isDone(); }
     inline bool isUntimed() const { return activation.isUntimed(); }
     inline bool isForced() const { return activation.isForced(); }
+    // Finite zero-drive requests represent a timed dwell, not physical activation.
+    inline bool isTimedStop() const { return isValid() && !isDone() && !isUntimed() && fabsf(getDriveIntensity()) <= FLT_EPSILON; }
 
     inline millis_t getTimeLeft() const { return activation.duration; }
     inline millis_t getTimeActive(millis_t time = nzMillis()) const { return isActive() ? (time - checkTime) + elapsed : elapsed; }

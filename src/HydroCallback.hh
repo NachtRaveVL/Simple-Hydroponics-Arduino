@@ -32,7 +32,11 @@ public:
     // Essentially a virtual copy consructor.
     virtual Slot<ParameterType>* clone() const = 0;
 
-    // Provides roughly the same mechanism as RTTI.
+    // Concrete slot identity (including template arguments), without requiring RTTI.
+    // Custom Slot subclasses default to an unidentified type.
+    virtual const void *slotTypeKey() const { return nullptr; }
+
+    // Broad slot category (not sufficient to identify a concrete subclass).
     SlotType slotType() const {
         return _slotType;
     }
@@ -93,6 +97,12 @@ public:
     FunctionSlot() : Slot<ParameterType>(Function), _funct(nullptr) { }
     FunctionSlot(FunctPtr funct) : Slot<ParameterType>(Function), _funct(funct) { }
 
+    // A distinct token for each concrete slot specialization.
+    virtual const void *slotTypeKey() const override final {
+        static char key;
+        return &key;
+    }
+
     // Copy the slot
     virtual Slot<ParameterType> *clone() const override {
         return new FunctionSlot<ParameterType>(_funct);
@@ -111,8 +121,8 @@ public:
 
     // Compares the slot.
     virtual bool operator==(const Slot<ParameterType>* slot) const override {
-        if (slot && slot->slotType() == Slot<ParameterType>::_slotType) {
-            const FunctionSlot<ParameterType>* functSlot = reinterpret_cast<const FunctionSlot<ParameterType>*>(slot);
+        if (slot && slot->slotTypeKey() == slotTypeKey()) {
+            const FunctionSlot<ParameterType>* functSlot = static_cast<const FunctionSlot<ParameterType>*>(slot);
             return functSlot && functSlot->_funct == _funct;
         }
         return false;
@@ -135,7 +145,13 @@ public:
     MethodSlot() : Slot<ParameterType>(Method), _obj(nullptr), _funct(nullptr) { }
     MethodSlot(ObjectType *obj, FunctPtr funct) : Slot<ParameterType>(Method), _obj(obj), _funct(funct) { }
     template <class T> MethodSlot(const MethodSlot<T, ParameterType> &slot)
-        : Slot<ParameterType>(Method), _obj(reinterpret_cast<ObjectType *>(slot.getObject())), _funct(reinterpret_cast<FunctPtr>(slot.getFunct())) { }
+        : Slot<ParameterType>(Method), _obj(static_cast<ObjectType *>(slot.getObject())), _funct(static_cast<FunctPtr>(slot.getFunct())) { }
+
+    // A distinct token for each concrete slot specialization.
+    virtual const void *slotTypeKey() const override final {
+        static char key;
+        return &key;
+    }
 
     // Copy the slot.
     virtual Slot<ParameterType> *clone() const override {
@@ -158,8 +174,8 @@ public:
 
     // Compare the slot.
     virtual bool operator==(const Slot<ParameterType>* slot) const override {
-        if (slot && slot->slotType() == Slot<ParameterType>::_slotType) {
-            const MethodSlot<ObjectType, ParameterType>* methSlot = reinterpret_cast<const MethodSlot<ObjectType, ParameterType>*>(slot);
+        if (slot && slot->slotTypeKey() == slotTypeKey()) {
+            const MethodSlot<ObjectType, ParameterType>* methSlot = static_cast<const MethodSlot<ObjectType, ParameterType>*>(slot);
             return methSlot && methSlot->_obj == _obj && methSlot->_funct == _funct;
         }
         return false;

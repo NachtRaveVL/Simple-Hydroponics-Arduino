@@ -224,7 +224,8 @@ public:
     // Guaranteed to be called with final finished activation.
     void setUpdateSlot(const Slot<HydroActuatorAttachment *> &updateSlot);
     inline void setUpdateFunction(void (*updateFunctionPtr)(HydroActuatorAttachment *)) { setUpdateSlot(FunctionSlot<HydroActuatorAttachment *>(updateFunctionPtr)); }
-    template<class U> inline void setUpdateMethod(void (U::*updateMethodPtr)(HydroActivationHandle *), U *updateClassInst = nullptr) { setUpdateSlot(MethodSlot<U,HydroActuatorAttachment *>(updateClassInst ? updateClassInst : reinterpret_cast<U *>(_parent), updateMethodPtr)); }
+    template<class U> inline void setUpdateMethod(void (U::*updateMethodPtr)(HydroActuatorAttachment *), U *updateClassInst) { if (updateClassInst) { setUpdateSlot(MethodSlot<U,HydroActuatorAttachment *>(updateClassInst, updateMethodPtr)); } }
+    template<class U> inline void setUpdateMethod(void (U::*updateMethodPtr)(HydroActuatorAttachment *)) { setUpdateMethod(updateMethodPtr, static_cast<U *>(_parent)); }
     const Slot<HydroActuatorAttachment *> *getUpdateSlot() const { return _updateSlot; }
 
     inline const HydroActivationHandle &getActivationHandle() const { return _actHandle; }

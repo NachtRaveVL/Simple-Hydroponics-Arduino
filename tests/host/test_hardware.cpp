@@ -40,6 +40,43 @@ static void testActivationAccounting()
     assert(timed.isDone() && !timed.isActive());
     assert(timed.getTimeActive() == 100);
     assert(!actuator->isEnabled());
+
+    // A timed dwell at the head of a serial queue holds the output off, then releases it.
+    hostSetMillis(UINT32_MAX - 49);
+    auto dwell = actuator->HydroActuator::enableActuator(Hydro_DirectionMode_Stop, 0.0f, 100, true);
+    auto queued = actuator->HydroActuator::enableActuator(Hydro_DirectionMode_Forward, 1.0f, 100, true);
+    actuator->update();
+    assert(dwell.isActive() && !actuator->isEnabled() && !queued.isActive());
+    hostAdvanceMillis(80);
+    actuator->update();
+    assert(dwell.getTimeLeft() == 20 && queued.getTimeLeft() == 100 && !actuator->isEnabled());
+    hostAdvanceMillis(20);
+    actuator->update();
+    assert(dwell.isDone() && dwell.getTimeActive() == 100 && !dwell.isActive());
+    assert(queued.isActive() && queued.getTimeLeft() == 100 && actuator->isEnabled());
+
+    // A timed stop can also override an already-energized output.
+    actuator->setEnableMode(Hydro_EnableMode_Lowest);
+    hostAdvanceMillis(25);
+    auto pause = actuator->HydroActuator::enableActuator(Hydro_DirectionMode_Stop, 0.0f, 50, true);
+    actuator->update();
+    assert(pause.isActive() && !queued.isActive() && !actuator->isEnabled());
+    hostAdvanceMillis(50);
+    actuator->update();
+    assert(pause.isDone() && pause.getTimeActive() == 50);
+    assert(queued.isActive() && queued.getTimeLeft() == 75 && actuator->isEnabled());
+    hostAdvanceMillis(75);
+    actuator->update();
+    assert(queued.isDone() && queued.getTimeActive() == 100 && !actuator->isEnabled());
+
+    // An inactive zero-duration request must not stall a nonzero request.
+    auto zero = actuator->HydroActuator::enableActuator(Hydro_DirectionMode_Stop, 0.0f, 0, true);
+    auto next = actuator->HydroActuator::enableActuator(Hydro_DirectionMode_Forward, 1.0f, 10, true);
+    actuator->update();
+    assert(zero.isDone() && !zero.isActive() && next.isActive() && actuator->isEnabled());
+    hostAdvanceMillis(10);
+    actuator->update();
+    assert(next.isDone() && !actuator->isEnabled());
     hostUseRealMillis();
 }
 
