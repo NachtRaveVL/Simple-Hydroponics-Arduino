@@ -56,16 +56,16 @@ void HydroActivationHandle::unset()
 void HydroActivationHandle::elapseBy(millis_t delta)
 {
     if (delta && isValid() && isActive()) {
-        if (!isUntimed()) {
-            if (delta <= activation.duration) {
-                activation.duration -= delta;
-                checkTime += delta;
-            } else {
-                delta = activation.duration;
-                activation.duration = 0;
-                checkTime = 0;
-                actuator->setNeedsUpdate();
-            }
+        if (!isUntimed() && delta >= activation.duration) {
+            delta = activation.duration;
+            activation.duration = 0;
+            checkTime = 0;
+            actuator->setNeedsUpdate();
+        } else {
+            if (!isUntimed()) { activation.duration -= delta; }
+            // Advance the sampling point even for an unlimited activation.
+            checkTime += delta;
+            if (!checkTime) { checkTime = 1; } // zero is the inactive sentinel
         }
         elapsed += delta;
     }
