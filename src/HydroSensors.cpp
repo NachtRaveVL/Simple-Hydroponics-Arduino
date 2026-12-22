@@ -128,8 +128,8 @@ bool HydroSensor::isTakingMeasurement() const
 
 void HydroSensor::yieldForMeasurement(millis_t timeout)
 {
-    timeout = millis() + timeout;
-    while (isTakingMeasurement() && timeout - millis() > 0) { yield(); }
+    const millis_t start = millis();
+    while (isTakingMeasurement() && millis() - start < timeout) { yield(); }
 }
 
 HydroAttachment &HydroSensor::getParentCropAttachment()

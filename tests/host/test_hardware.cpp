@@ -3,8 +3,154 @@
 #include <cmath>
 #include <iostream>
 
-static void testHardwareBasics()
+
+// A manually advanced 32-bit Arduino clock makes boundary cases exact and repeatable.
+static void testActivationAccounting()
 {
+    hostSetMillis(500);
+    Hydruino controller;
+    controller.init();
+    auto actuator = controller.addGrowLightsRelay(5);
+    assert(actuator);
+    actuator->setEnableMode(Hydro_EnableMode_InOrder);
+    HydroActivationHandle handle = actuator->enableActuator(Hydro_DirectionMode_Forward, 1.0f, (millis_t)-1, true);
+    actuator->update();
+    assert(handle.isActive());
+    hostAdvanceMillis(100);
+    actuator->update();
+    assert(handle.getTimeActive() == 100);
+    hostAdvanceMillis(50);
+    actuator->update();
+    assert(handle.getTimeActive() == 150);
+    handle.unset();
+    actuator->update();
+    hostAdvanceMillis(300);
+    actuator->update();
+    assert(handle.getTimeActive() == 150);
+    assert(!actuator->isEnabled());
+
+    hostSetMillis(UINT32_MAX - 49);
+    HydroActivationHandle timed = actuator->enableActuator(Hydro_DirectionMode_Forward, 1.0f, 100, true);
+    actuator->update();
+    hostAdvanceMillis(80); // rollover
+    actuator->update();
+    assert(timed.getTimeLeft() == 20);
+    hostAdvanceMillis(20); // exact expiry
+    actuator->update();
+    assert(timed.isDone() && !timed.isActive());
+    assert(timed.getTimeActive() == 100);
+    assert(!actuator->isEnabled());
+    hostUseRealMillis();
+}
+
+static void testPumpLifecycle()
+{
+    hostSetMillis(500);
+    Hydruino controller;
+    controller.init(Hydro_SystemMode_Recycling, Hydro_MeasurementMode_Metric);
+    auto source = controller.addFluidReservoir(Hydro_ReservoirType_FreshWater, 100.0f, false);
+    auto destination = controller.addFeedWaterReservoir(100.0f, false);
+    auto pump = controller.addWaterPumpRelay(6);
+    assert(source && destination && pump);
+    source->setVolumeUnits(Hydro_UnitsType_LiqVolume_Liters);
+    destination->setVolumeUnits(Hydro_UnitsType_LiqVolume_Liters);
+    pump->setFlowRateUnits(Hydro_UnitsType_LiqFlowRate_LitersPerMin);
+    pump->setContinuousFlowRate(HydroSingleMeasurement(60.0f, Hydro_UnitsType_LiqFlowRate_LitersPerMin));
+    pump->setSourceReservoir(source);
+    pump->setDestinationReservoir(destination);
+    pump->setEnableMode(Hydro_EnableMode_Lowest);
+    source->getWaterVolumeSensorAttachment().setMeasurement(50.0f, Hydro_UnitsType_LiqVolume_Liters);
+    destination->getWaterVolumeSensorAttachment().setMeasurement(10.0f, Hydro_UnitsType_LiqVolume_Liters);
+    auto checkVolume = [&](float transferred) {
+        float src = source->getWaterVolumeSensorAttachment().getMeasurementValue();
+        float dst = destination->getWaterVolumeSensorAttachment().getMeasurementValue();
+        assert(std::isfinite(src) && std::isfinite(dst));
+        assert(std::fabs(src - (50.0f - transferred)) < 0.001f);
+        assert(std::fabs(dst - (10.0f + transferred)) < 0.001f);
+    };
+    auto start = [&]() { return pump->enableActuator(Hydro_DirectionMode_Forward, 1.0f, (millis_t)-1, true); };
+    auto handle = start();
+    pump->update();
+    assert(pump->isEnabled());
+    hostAdvanceMillis(300);
+    pump->update();
+    handle.unset();
+    pump->update();
+    assert(!pump->isEnabled());
+    checkVolume(0.300f);
+    hostAdvanceMillis(600);
+    pump->update();
+    checkVolume(0.300f);
+
+    handle = start();
+    pump->update();
+    hostAdvanceMillis(20);
+    // A zero-intensity request wins arbitration while the original handle remains.
+    auto stop = pump->enableActuator(Hydro_DirectionMode_Stop, 0.0f, (millis_t)-1, true);
+    pump->update();
+    assert(!pump->isEnabled() && !stop.isActive());
+    checkVolume(0.320f);
+    hostAdvanceMillis(500);
+    pump->update();
+    checkVolume(0.320f);
+    stop.unset();
+    pump->update();
+    assert(pump->isEnabled());
+    hostAdvanceMillis(10);
+    handle.unset();
+    pump->update();
+    checkVolume(0.330f);
+
+    // Start before the 32-bit wrap, stop after it.
+    hostSetMillis(UINT32_MAX - 99);
+    handle = start();
+    pump->update();
+    hostAdvanceMillis(100); // exact zero
+    pump->update();
+    hostAdvanceMillis(30);
+    handle.unset();
+    pump->update();
+    checkVolume(0.460f);
+
+    // Start at timestamp zero and stop within the normal sampling interval.
+    hostSetMillis(0);
+    handle = start();
+    pump->update();
+    hostAdvanceMillis(20);
+    handle.unset();
+    pump->update();
+    checkVolume(0.480f);
+
+    pump->setContinuousFlowRate(HydroSingleMeasurement(0.0f, Hydro_UnitsType_LiqFlowRate_LitersPerMin));
+    handle = start();
+    pump->update();
+    hostAdvanceMillis(300);
+    handle.unset();
+    pump->update();
+    hostAdvanceMillis(300);
+    pump->update();
+    checkVolume(0.480f);
+    hostUseRealMillis();
+}
+
+static void testMeasurementTimeout()
+{
+    struct BusySensor : public HydroBinarySensor {
+        BusySensor() : HydroBinarySensor(Hydro_SensorType_WaterLevel, 0, HydroDigitalPin(4, Hydro_PinMode_Digital_Input, false)) { _isTakingMeasure = true; }
+    } sensor;
+    hostSetMillis(UINT32_MAX - 1);
+    // yield() advances by 2 ms, deliberately missing the 3 ms deadline.
+    sensor.yieldForMeasurement(3);
+    assert(millis() == 2);
+    hostUseRealMillis();
+}
+
+int main()
+{
+    testActivationAccounting();
+    testPumpLifecycle();
+    testMeasurementTimeout();
+
     Hydruino controller;
     controller.init();
 
@@ -36,114 +182,7 @@ static void testHardwareBasics()
     pump->setDestinationReservoir(destination);
     assert(pump->getSourceReservoirAttachment().getKey() == source->getKey());
     assert(pump->getDestinationReservoirAttachment().getKey() == destination->getKey());
-}
 
-static void testRelayPumpVolumeStopsWhenDisabled()
-{
-    (void)millis();
-    Hydruino controller;
-    controller.init(Hydro_SystemMode_Recycling, Hydro_MeasurementMode_Metric);
-
-    auto source = controller.addFluidReservoir(Hydro_ReservoirType_FreshWater, 100.0f, false);
-    auto destination = controller.addFeedWaterReservoir(100.0f, false);
-    auto pump = controller.addWaterPumpRelay(6);
-    assert(source && destination && pump);
-
-    source->setVolumeUnits(Hydro_UnitsType_LiqVolume_Liters);
-    destination->setVolumeUnits(Hydro_UnitsType_LiqVolume_Liters);
-    source->getWaterVolumeSensorAttachment().setMeasurement(50.0f, Hydro_UnitsType_LiqVolume_Liters);
-    destination->getWaterVolumeSensorAttachment().setMeasurement(10.0f, Hydro_UnitsType_LiqVolume_Liters);
-
-    pump->setFlowRateUnits(Hydro_UnitsType_LiqFlowRate_LitersPerMin);
-    pump->setContinuousFlowRate(HydroSingleMeasurement(60.0f, Hydro_UnitsType_LiqFlowRate_LitersPerMin)); // 1.0 L/s
-    pump->setSourceReservoir(source);
-    pump->setDestinationReservoir(destination);
-    pump->setEnableMode(Hydro_EnableMode_Highest);
-
-    delay(500); // Ensure uptime exceeds the run duration so any stale-start leak is caught.
-
-    // Cycle 1: run past HYDRO_ACT_PUMPCALC_UPDATEMS, stop, and keep updating while idle.
-    uint32_t tStart = millis();
-    HydroActivationHandle handle = pump->enableActuator(Hydro_DirectionMode_Forward, 1.0f, (millis_t)-1, true);
-    pump->update();
-    delay(300);
-    pump->update();
-    handle.unset();
-    pump->update();
-    uint32_t tStop = millis();
-    assert(!pump->isEnabled());
-
-    float srcAfterStop = source->getWaterVolumeSensorAttachment().getMeasurementValue();
-    float dstAfterStop = destination->getWaterVolumeSensorAttachment().getMeasurementValue();
-    float transferred1 = dstAfterStop - 10.0f;
-    float expected1 = (tStop - tStart) / 1000.0f;
-    assert(transferred1 > 0.2f);
-    assert(std::fabs(transferred1 - expected1) < 0.05f);
-    assert(std::fabs((srcAfterStop + dstAfterStop) - 60.0f) < 0.01f);
-
-    delay(300);
-    pump->update();
-    delay(300);
-    pump->update();
-    assert(std::fabs(source->getWaterVolumeSensorAttachment().getMeasurementValue() - srcAfterStop) < 1e-5f);
-    assert(std::fabs(destination->getWaterVolumeSensorAttachment().getMeasurementValue() - dstAfterStop) < 1e-5f);
-
-    // Cycle 2: re-enable cleanly and verify no stale start time carries over.
-    uint32_t tStart2 = millis();
-    handle = pump->enableActuator(Hydro_DirectionMode_Forward, 1.0f, (millis_t)-1, true);
-    pump->update();
-    delay(300);
-    handle.unset();
-    pump->update();
-    uint32_t tStop2 = millis();
-    assert(!pump->isEnabled());
-
-    float srcAfterStop2 = source->getWaterVolumeSensorAttachment().getMeasurementValue();
-    float dstAfterStop2 = destination->getWaterVolumeSensorAttachment().getMeasurementValue();
-    float transferred2 = dstAfterStop2 - dstAfterStop;
-    float expected2 = (tStop2 - tStart2) / 1000.0f;
-    assert(transferred2 > 0.2f);
-    assert(std::fabs(transferred2 - expected2) < 0.05f);
-    assert(std::fabs((srcAfterStop2 + dstAfterStop2) - 60.0f) < 0.01f);
-
-    delay(300);
-    pump->update();
-    assert(std::fabs(source->getWaterVolumeSensorAttachment().getMeasurementValue() - srcAfterStop2) < 1e-5f);
-    assert(std::fabs(destination->getWaterVolumeSensorAttachment().getMeasurementValue() - dstAfterStop2) < 1e-5f);
-
-    // Short pulse (< HYDRO_ACT_PUMPCALC_UPDATEMS): must not trigger phantom accumulation later while idle.
-    handle = pump->enableActuator(Hydro_DirectionMode_Forward, 1.0f, (millis_t)-1, true);
-    pump->update();
-    delay(20);
-    handle.unset();
-    pump->update();
-    float srcAfterShort = source->getWaterVolumeSensorAttachment().getMeasurementValue();
-    float dstAfterShort = destination->getWaterVolumeSensorAttachment().getMeasurementValue();
-    delay(300);
-    pump->update();
-    assert(std::fabs(source->getWaterVolumeSensorAttachment().getMeasurementValue() - srcAfterShort) < 1e-5f);
-    assert(std::fabs(destination->getWaterVolumeSensorAttachment().getMeasurementValue() - dstAfterShort) < 1e-5f);
-
-    // Zero flow rate edge case: remains finite with zero volume change.
-    pump->setContinuousFlowRate(HydroSingleMeasurement(0.0f, Hydro_UnitsType_LiqFlowRate_LitersPerMin));
-    handle = pump->enableActuator(Hydro_DirectionMode_Forward, 1.0f, (millis_t)-1, true);
-    pump->update();
-    delay(300);
-    handle.unset();
-    pump->update();
-    delay(300);
-    pump->update();
-    float srcAfterZero = source->getWaterVolumeSensorAttachment().getMeasurementValue();
-    float dstAfterZero = destination->getWaterVolumeSensorAttachment().getMeasurementValue();
-    assert(std::isfinite(srcAfterZero) && std::isfinite(dstAfterZero));
-    assert(std::fabs(srcAfterZero - srcAfterShort) < 1e-5f);
-    assert(std::fabs(dstAfterZero - dstAfterShort) < 1e-5f);
-}
-
-int main()
-{
-    testHardwareBasics();
-    testRelayPumpVolumeStopsWhenDisabled();
     std::cout << "PASS Hydruino hardware" << std::endl;
     return 0;
 }

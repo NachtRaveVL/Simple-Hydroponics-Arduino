@@ -272,7 +272,14 @@ public:
 inline HardwareSerial Serial;
 inline HardwareSerial Serial1;
 
+inline bool hostManualClock = false;
+inline uint32_t hostManualMillis = 0;
+inline void hostSetMillis(uint32_t value) { hostManualClock = true; hostManualMillis = value; }
+inline void hostAdvanceMillis(uint32_t delta) { hostManualMillis += delta; }
+inline void hostUseRealMillis() { hostManualClock = false; }
+
 inline uint32_t millis() {
+    if (hostManualClock) { return hostManualMillis; }
     static auto start=std::chrono::steady_clock::now();
     return (uint32_t)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-start).count();
 }
@@ -280,9 +287,9 @@ inline uint32_t micros() {
     static auto start=std::chrono::steady_clock::now();
     return (uint32_t)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-start).count();
 }
-inline void delay(unsigned long ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
+inline void delay(unsigned long ms) { if (hostManualClock) { hostAdvanceMillis(ms); } else { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); } }
 inline void delayMicroseconds(unsigned int us) { std::this_thread::sleep_for(std::chrono::microseconds(us)); }
-inline void yield() {}
+inline void yield() { if (hostManualClock) { hostAdvanceMillis(2); } }
 inline void noTone(uint8_t) {}
 inline void tone(uint8_t, unsigned int, unsigned long = 0) {}
 inline uint8_t *hostDigitalPinStates() { static uint8_t states[256] = {}; return states; }

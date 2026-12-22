@@ -183,6 +183,11 @@ void HydroActuator::update()
         }
 
         _enableActuator(drivingIntensity);
+        if (!_enabled) {
+            for (auto handleIter = _handles.begin(); handleIter != _handles.end(); ++handleIter) {
+                (*handleIter)->checkTime = 0;
+            }
+        }
     }
     _needsUpdate = false;
 }
@@ -328,10 +333,11 @@ void HydroRelayActuator::_enableActuator(float intensity)
             _enabled = true;
             _outputPin.activate();
         } else {
+            _enabled = false;
             _outputPin.deactivate();
         }
 
-        if (!wasEnabled) { handleActivation(); }
+        if (wasEnabled != _enabled) { handleActivation(); }
     }
 }
 
@@ -384,10 +390,9 @@ void HydroRelayPumpActuator::update()
 
     _flowRate.updateIfNeeded(true);
 
-    if (_enabled && _pumpTimeStart) {
-        millis_t time = nzMillis();
-        millis_t duration = time - _pumpTimeStart;
-        if (duration >= HYDRO_ACT_PUMPCALC_UPDATEMS) {
+    if (_enabled) {
+        millis_t time = millis();
+        if (time - _pumpTimeAccum >= HYDRO_ACT_PUMPCALC_UPDATEMS) {
             handlePumpTime(time);
         }
     }
@@ -404,14 +409,13 @@ bool HydroRelayPumpActuator::getCanEnable()
 
 void HydroRelayPumpActuator::handleActivation()
 {
-    millis_t time = nzMillis();
-    HydroActuator::handleActivation();
+    millis_t time = millis();
 
     if (_enabled) {
         _pumpVolumeAccum = 0;
         _pumpTimeStart = _pumpTimeAccum = time;
     } else {
-        if (_pumpTimeAccum < time) { handlePumpTime(time); }
+        if (_pumpTimeAccum != time) { handlePumpTime(time); }
         _pumpTimeAccum = 0;
         float duration = time - _pumpTimeStart;
         _pumpTimeStart = 0;
@@ -423,6 +427,8 @@ void HydroRelayPumpActuator::handleActivation()
         getLogger()->logMessage(SFP(HStr_Log_Field_Vol_Measured), measurementToString(_pumpVolumeAccum, baseUnits(getFlowRateUnits()), addDecPlaces));
         getLogger()->logMessage(SFP(HStr_Log_Field_Time_Measured), roundToString(duration / 1000.0f, 1), String('s'));
     }
+
+    HydroActuator::handleActivation();
 }
 
 bool HydroRelayPumpActuator::canPump(float volume, Hydro_UnitsType volumeUnits)
@@ -635,6 +641,7 @@ void HydroVariableActuator::_disableActuator()
 
     if (_outputPin.isValid()) {
         _enabled = false;
+        _intensity = 0.0f;
         _outputPin.analogWrite_raw(0);
 
         if (wasEnabled) { handleActivation(); }
