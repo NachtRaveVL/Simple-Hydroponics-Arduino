@@ -216,7 +216,14 @@ bool HydroObjectRegistration::unregisterObject(SharedPtr<HydroObject> obj)
     if (!obj) { return false; }
 
     auto iter = _objects.find(obj->getKey());
-    if (iter != _objects.end()) {
+    if (iter != _objects.end() && iter->second == obj) {
+        if (obj->isActuatorType()) {
+            static_pointer_cast<HydroActuator>(obj)->cancelActivations();
+            // A deactivation listener may have removed the object already.
+            iter = _objects.find(obj->getKey());
+            if (iter == _objects.end() || iter->second != obj) { return true; }
+        }
+
         _objects.erase(iter);
 
         if (obj->isActuatorType() || obj->isCropType() || obj->isReservoirType()) {

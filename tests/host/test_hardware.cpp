@@ -167,6 +167,20 @@ static void testPumpLifecycle()
     pump->update();
     checkVolume(0.480f);
 
+    // Suspension must settle actual pumped volume before stopping the output.
+    controller.launch();
+    handle = start();
+    pump->update();
+    hostAdvanceMillis(250);
+    controller.suspend();
+    assert(handle.isDone() && !pump->isEnabled());
+    checkVolume(0.730f);
+    hostAdvanceMillis(300);
+    controller.launch();
+    pump->update();
+    assert(!pump->isEnabled());
+    checkVolume(0.730f);
+
     pump->setContinuousFlowRate(HydroSingleMeasurement(0.0f, Hydro_UnitsType_LiqFlowRate_LitersPerMin));
     handle = start();
     pump->update();
@@ -175,7 +189,7 @@ static void testPumpLifecycle()
     pump->update();
     hostAdvanceMillis(300);
     pump->update();
-    checkVolume(0.480f);
+    checkVolume(0.730f);
     hostUseRealMillis();
 }
 
@@ -281,8 +295,93 @@ static void testRailSchedulingAndRates()
     hostUseRealMillis();
 }
 
+// Suspending and editing a populated system must release its output allocations.
+static void testControllerLifecycle()
+{
+    hostSetMillis(500);
+    Hydruino controller;
+    controller.init();
+    controller.launch();
+    auto a = controller.addGrowLightsRelay(5);
+    auto b = controller.addGrowLightsRelay(6);
+    auto rail = controller.addSimplePowerRail(Hydro_RailType_DC12V, 1);
+    assert(a && b && rail);
+    a->setParentRail(rail);
+    b->setParentRail(rail);
+    a->setEnableMode(Hydro_EnableMode_InOrder);
+    b->setEnableMode(Hydro_EnableMode_InOrder);
+
+    auto active = a->HydroActuator::enableActuator(Hydro_DirectionMode_Forward, 1.0f, 100);
+    auto queued = b->HydroActuator::enableActuator(Hydro_DirectionMode_Forward, 1.0f, 100);
+    a->update();
+    b->update();
+    assert(a->isEnabled() && !b->isEnabled() && rail->getActiveCount() == 1);
+
+    hostAdvanceMillis(30);
+    controller.suspend();
+    assert(!controller.inOperationalMode());
+    assert(!a->isEnabled() && !b->isEnabled() && rail->getActiveCount() == 0);
+    assert(active.isDone() && !active.isActive() && active.getTimeActive() == 30);
+    assert(queued.isDone() && !queued.isActive() && queued.getTimeActive() == 0);
+    hostAdvanceMillis(1000);
+    controller.launch();
+    a->update();
+    b->update();
+    assert(!a->isEnabled() && !b->isEnabled());
+
+    // Unregister a running actuator while a second actuator is waiting for the rail.
+    active = a->HydroActuator::enableActuator(Hydro_DirectionMode_Forward, 1.0f, (millis_t)-1);
+    queued = b->HydroActuator::enableActuator(Hydro_DirectionMode_Forward, 1.0f, 100);
+    a->update();
+    b->update();
+    assert(a->isEnabled() && !b->isEnabled());
+    hostAdvanceMillis(20);
+    assert(controller.unregisterObject(a));
+    assert(!controller.objectById(a->getId()));
+    assert(!a->isEnabled() && !active.isActive());
+    b->update();
+    assert(b->isEnabled() && rail->getActiveCount() == 1);
+    hostAdvanceMillis(100);
+    b->update();
+    assert(!b->isEnabled() && rail->getActiveCount() == 0);
+
+    // The same configured actuator can be registered again without resuming
+    // the cancelled request or retaining an old rail allocation.
+    assert(controller.registerObject(a));
+    a->update();
+    assert(!a->isEnabled());
+    auto restarted = a->HydroActuator::enableActuator(Hydro_DirectionMode_Forward, 1.0f, 50);
+    a->update();
+    assert(a->isEnabled() && restarted.isActive());
+    hostAdvanceMillis(50);
+    a->update();
+    assert(!a->isEnabled());
+    // Replace the hardware in its original logical slot while retaining the
+    // old object reference for inspection. An explicit rebind must select the
+    // replacement, not just compare the two logical keys.
+    HydroActuatorAttachment attachment;
+    attachment.setObject(a);
+    assert(controller.unregisterObject(a));
+    auto replacement = controller.addGrowLightsRelay(9);
+    assert(replacement && replacement->getKey() == a->getKey());
+    replacement->setEnableMode(Hydro_EnableMode_InOrder);
+    attachment.setObject(replacement);
+    assert(attachment.getObject().get() == replacement.get());
+    attachment.setupActivation(Hydro_DirectionMode_Forward, 1.0f, 50);
+    attachment.enableActivation();
+    replacement->update();
+    assert(replacement->isEnabled() && !a->isEnabled());
+    hostAdvanceMillis(50);
+    replacement->update();
+    assert(!replacement->isEnabled());
+
+    controller.suspend();
+    hostUseRealMillis();
+}
+
 int main()
 {
+    testControllerLifecycle();
     testRailSchedulingAndRates();
     testActivationAccounting();
     testPumpLifecycle();

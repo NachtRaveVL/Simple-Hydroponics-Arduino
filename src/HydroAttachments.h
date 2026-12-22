@@ -58,8 +58,9 @@ public:
 
     inline bool operator==(const HydroIdentity &rhs) const { return _key == rhs.key; }
     inline bool operator==(const char *rhs) const { return _key == stringHash(rhs); }
-    template<class U> inline bool operator==(const SharedPtr<U> &rhs) const { return _key == (rhs ? rhs->getKey() : hkey_none); }
-    inline bool operator==(const HydroObjInterface *rhs) const { return _key == (rhs ? rhs->getKey() : hkey_none); }
+    // Resolved references distinguish hardware replacements with the same logical key.
+    template<class U> inline bool operator==(const SharedPtr<U> &rhs) const { return _key == (rhs ? rhs->getKey() : hkey_none) && (!_obj || _obj.get() == rhs.get()); }
+    inline bool operator==(const HydroObjInterface *rhs) const { return _key == (rhs ? rhs->getKey() : hkey_none) && (!_obj || _obj.get() == rhs); }
     inline bool operator==(nullptr_t) const { return _key == hkey_none; }
 
 protected:

@@ -48,6 +48,9 @@ public:
 
     virtual void update() override;
 
+    // Cancels all active and queued activations and stops the output immediately.
+    void cancelActivations();
+
     virtual bool getCanEnable() override;
 
     // Activating actuators is done through activation handles, which must stay memory

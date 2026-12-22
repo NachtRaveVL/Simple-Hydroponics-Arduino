@@ -299,8 +299,8 @@ public:
     // Launches system into operational mode. Typically called near end of setup().
     void launch();
 
-    // Suspends the system from operational mode (disables all run-loops). Typically used during system setup UI.
-    // Resume operation by a call to launch().
+    // Suspends the system from operational mode, stops active outputs and cancels pending activations.
+    // Resume operation by a call to launch(); cancelled activations must be requested again.
     void suspend();
 
     // Update method. Typically called in loop().
